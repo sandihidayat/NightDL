@@ -6,7 +6,9 @@ import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Color;
+import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -28,7 +30,7 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.ArrayAdapter;
+import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -63,12 +65,13 @@ public final class MainActivity extends Activity {
     private WebView web;
     private EditText address;
     private Button videosBtn;
+    private Button downloadsBtn;
     private ProgressBar progress;
 
     private final Map<String, Detected> detected = new LinkedHashMap<>();
     private String lastStartedUrl;
     private String pageTitle;
-    private Detected pendingAfterFolder;
+    private Option pendingAfterFolder;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService bg = Executors.newCachedThreadPool();
 
@@ -231,12 +234,13 @@ public final class MainActivity extends Activity {
         videosBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { showDetected(); }
         });
-        Button downloads = Ui.button(this, "Downloads");
-        downloads.setOnClickListener(new View.OnClickListener() {
+        downloadsBtn = Ui.button(this, "Downloads");
+        downloadsBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 startActivity(new Intent(MainActivity.this, DownloadsActivity.class));
             }
         });
+        updateDownloadsLabel();
         final Button menu = navButton("⋮", null);
         menu.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { showMenu(menu); }
@@ -245,11 +249,12 @@ public final class MainActivity extends Activity {
         addNav(navRow, fwd);
         addNav(navRow, reload);
         LinearLayout.LayoutParams vidLp = Ui.weight(1);
-        vidLp.rightMargin = Ui.dp(this, 6);
+        vidLp.rightMargin = Ui.dp(this, 4);
+        videosBtn.setSingleLine(true);
         navRow.addView(videosBtn, vidLp);
         LinearLayout.LayoutParams dlLp = Ui.wrap();
-        dlLp.rightMargin = Ui.dp(this, 6);
-        navRow.addView(downloads, dlLp);
+        dlLp.rightMargin = Ui.dp(this, 4);
+        navRow.addView(downloadsBtn, dlLp);
         navRow.addView(menu, Ui.wrap());
         root.addView(navRow);
 
@@ -267,16 +272,34 @@ public final class MainActivity extends Activity {
         setContentView(root);
     }
 
+    /** Full label when there is room, a compact arrow on narrow (portrait) screens. */
+    private void updateDownloadsLabel() {
+        boolean wide = getResources().getConfiguration().screenWidthDp >= 520;
+        downloadsBtn.setText(wide ? "Downloads" : "↓");
+        downloadsBtn.setTextSize(wide ? 13 : 16);
+        downloadsBtn.setContentDescription("Downloads");
+        downloadsBtn.setMinWidth(Ui.dp(this, 40));
+        downloadsBtn.setMinimumWidth(Ui.dp(this, 40));
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        updateDownloadsLabel();
+    }
+
     private Button navButton(String label, View.OnClickListener listener) {
         Button b = Ui.button(this, label);
         b.setTextSize(16);
+        b.setMinWidth(Ui.dp(this, 40));
+        b.setMinimumWidth(Ui.dp(this, 40));
         if (listener != null) b.setOnClickListener(listener);
         return b;
     }
 
     private void addNav(LinearLayout row, Button b) {
         LinearLayout.LayoutParams lp = Ui.wrap();
-        lp.rightMargin = Ui.dp(this, 6);
+        lp.rightMargin = Ui.dp(this, 4);
         row.addView(b, lp);
     }
 
@@ -517,6 +540,54 @@ public final class MainActivity extends Activity {
         }, 400);
     }
 
+    /** One selectable row in the detected-videos list (a file, or one HLS quality). */
+    private static final class Option {
+        Detected detected;
+        String url;              // what to download
+        boolean hls;
+        boolean master;          // a quality picked from a master playlist
+        boolean loading;         // info still being fetched
+        boolean failed;          // info could not be fetched
+        String fileName;         // suggested file name
+        String resolution;       // "1280x720" or null
+        double durationSec;
+        long bytes = -1;
+        boolean estimated;
+        int segments;
+        boolean live;
+        boolean audioOnly;
+
+        String info() {
+            List<String> parts = new ArrayList<>();
+            parts.add(hls ? "HLS" : Util.extensionOf(url).replace(".", "").toUpperCase());
+            if (audioOnly) parts.add("audio only");
+            else if (resolution != null && !resolution.isEmpty()) parts.add(resolution);
+            String dur = Fmt.formatDuration(durationSec);
+            if (!dur.isEmpty()) parts.add(dur);
+            if (bytes > 0) parts.add((estimated ? "~" : "") + Util.formatBytes(bytes));
+            if (hls && segments > 0) parts.add(segments + " parts");
+            if (live) parts.add("live");
+            if (loading) parts.add("reading info…");
+            else if (failed) parts.add("info unavailable");
+            StringBuilder sb = new StringBuilder();
+            for (String p : parts) {
+                if (sb.length() > 0) sb.append("  ·  ");
+                sb.append(p);
+            }
+            return sb.toString();
+        }
+    }
+
+    private Option makeOption(Detected d) {
+        Option o = new Option();
+        o.detected = d;
+        o.url = d.url;
+        o.hls = d.hls;
+        if (d.size > 0) o.bytes = d.size;
+        o.fileName = Util.suggestedFileName(d.url, pageTitle, d.hls);
+        return o;
+    }
+
     private void showDetectedNow() {
         final List<Detected> items;
         synchronized (detected) { items = new ArrayList<>(detected.values()); }
@@ -533,58 +604,175 @@ public final class MainActivity extends Activity {
                 return 0;
             }
         });
-        final List<String> labels = new ArrayList<>();
-        for (Detected d : items) labels.add(d.label());
-        final ArrayAdapter<String> adapter = new ArrayAdapter<>(
-                this, android.R.layout.simple_list_item_1, labels);
-        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+        final List<Option> options = new ArrayList<>();
+        for (Detected d : items) {
+            Option o = makeOption(d);
+            o.loading = true;
+            options.add(o);
+        }
+        final OptionAdapter adapter = new OptionAdapter(options);
+        AlertDialog dlg = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle("Detected videos")
                 .setAdapter(adapter, new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface dialog, int which) {
-                        startDownloadFlow(items.get(which));
+                        startOption(options.get(which));
                     }
                 })
                 .setNegativeButton("Close", null)
                 .show();
-        fetchSizes(items, labels, adapter);
+        for (Option o : new ArrayList<>(options)) probeOption(o, options, adapter);
     }
 
-    /** Fill in direct-file sizes in the background; never blocks the UI. */
-    private void fetchSizes(final List<Detected> items, final List<String> labels,
-                            final ArrayAdapter<String> adapter) {
-        for (int i = 0; i < items.size(); i++) {
-            final int idx = i;
-            final Detected d = items.get(i);
-            if (d.hls || d.size > 0) continue;
-            // Capture headers on the UI thread: WebView must not be touched
-            // from background threads.
-            final Map<String, String> headers = pageHeaders(d.url);
+    private final class OptionAdapter extends BaseAdapter {
+        private final List<Option> options;
+
+        OptionAdapter(List<Option> options) { this.options = options; }
+
+        @Override public int getCount() { return options.size(); }
+        @Override public Object getItem(int i) { return options.get(i); }
+        @Override public long getItemId(int i) { return i; }
+
+        @Override
+        public View getView(int pos, View convert, ViewGroup parent) {
+            Option o = options.get(pos);
+            LinearLayout row = new LinearLayout(MainActivity.this);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(Ui.dp(MainActivity.this, 20), Ui.dp(MainActivity.this, 10),
+                    Ui.dp(MainActivity.this, 20), Ui.dp(MainActivity.this, 10));
+            TextView title = Ui.text(MainActivity.this, o.fileName, 14, Ui.TEXT);
+            title.setMaxLines(2);
+            row.addView(title);
+            TextView info = Ui.text(MainActivity.this, o.info(), 12, Ui.ACCENT);
+            info.setPadding(0, Ui.dp(MainActivity.this, 3), 0, 0);
+            row.addView(info);
+            TextView host = Ui.text(MainActivity.this, Util.hostOf(o.url), 11, Ui.MUTED);
+            row.addView(host);
+            return row;
+        }
+    }
+
+    /**
+     * Gather resolution/duration/size in the background and refresh the list.
+     * Everything touching {@code options} happens on the main thread.
+     */
+    private void probeOption(final Option o, final List<Option> options,
+                             final OptionAdapter adapter) {
+        // Capture headers on the UI thread: WebView must not be touched
+        // from background threads.
+        final Map<String, String> headers = pageHeaders(o.url);
+        final String suggestionBase = o.fileName;
+        if (o.hls) {
             bg.execute(new Runnable() {
                 @Override public void run() {
+                    List<Probe.HlsInfo> infos = null;
                     try {
-                        Core.Response r = Core.get(d.url, headers, 0, 0);
-                        try {
-                            long total = Core.totalFromContentRange(r.contentRange);
-                            if (total <= 0 && r.code >= 200 && r.code < 300) {
-                                total = r.contentLength;
+                        infos = Probe.probeHls(o.url, headers);
+                    } catch (Exception ignored) {
+                    }
+                    final List<Probe.HlsInfo> res = infos;
+                    handler.post(new Runnable() {
+                        @Override public void run() {
+                            int idx = options.indexOf(o);
+                            if (idx < 0) return;
+                            if (res == null || res.isEmpty()) {
+                                o.loading = false;
+                                o.failed = true;
+                            } else if (res.get(0).master) {
+                                options.remove(idx);
+                                int at = idx;
+                                for (Probe.HlsInfo i : res) {
+                                    options.add(at++, optionFromHls(o, i, suggestionBase));
+                                }
+                            } else {
+                                applyHls(o, res.get(0));
                             }
-                            if (total > 0) {
-                                d.size = total;
-                                handler.post(new Runnable() {
-                                    @Override public void run() {
-                                        labels.set(idx, d.label());
-                                        adapter.notifyDataSetChanged();
-                                    }
-                                });
+                            adapter.notifyDataSetChanged();
+                        }
+                    });
+                }
+            });
+        } else {
+            bg.execute(new Runnable() {
+                @Override public void run() {
+                    long size = -1;
+                    try {
+                        Core.Response r = Core.get(o.url, headers, 0, 0);
+                        try {
+                            size = Core.totalFromContentRange(r.contentRange);
+                            if (size <= 0 && r.code >= 200 && r.code < 300) {
+                                size = r.contentLength;
                             }
                         } finally {
                             r.close();
                         }
                     } catch (Exception ignored) {
                     }
+                    final long fsize = size;
+                    handler.post(new Runnable() {
+                        @Override public void run() {
+                            if (fsize > 0) o.bytes = fsize;
+                            adapter.notifyDataSetChanged();
+                        }
+                    });
+                    // Duration and resolution straight from the media container.
+                    String res = null;
+                    double dur = 0;
+                    MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+                    try {
+                        mmr.setDataSource(o.url, headers);
+                        String d = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+                        String w = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
+                        String h = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
+                        if (d != null) dur = Long.parseLong(d) / 1000.0;
+                        if (w != null && h != null && !"0".equals(w) && !"0".equals(h)) {
+                            res = w + "x" + h;
+                        }
+                    } catch (Exception ignored) {
+                    } finally {
+                        try { mmr.release(); } catch (Exception ignored) {}
+                    }
+                    final String fres = res;
+                    final double fdur = dur;
+                    handler.post(new Runnable() {
+                        @Override public void run() {
+                            o.resolution = fres;
+                            o.durationSec = fdur;
+                            o.loading = false;
+                            if (fres == null && fdur <= 0 && o.bytes <= 0) o.failed = true;
+                            if (fres != null) {
+                                o.fileName = Fmt.withSuffix(o.fileName,
+                                        Fmt.heightOf(fres) + "p");
+                            }
+                            adapter.notifyDataSetChanged();
+                        }
+                    });
                 }
             });
         }
+    }
+
+    private void applyHls(Option o, Probe.HlsInfo i) {
+        o.url = i.url;
+        o.resolution = i.resolution;
+        o.durationSec = i.durationSec;
+        o.segments = i.segments;
+        o.live = i.live;
+        o.audioOnly = i.audioOnly;
+        o.bytes = i.bytes;
+        o.estimated = i.estimated;
+        o.loading = false;
+        o.master = i.master;
+    }
+
+    private Option optionFromHls(Option base, Probe.HlsInfo i, String baseName) {
+        Option o = new Option();
+        o.detected = base.detected;
+        o.hls = true;
+        applyHls(o, i);
+        int h = Fmt.heightOf(i.resolution);
+        String suffix = i.audioOnly ? "audio" : (h > 0 ? h + "p" : "");
+        o.fileName = Fmt.withSuffix(baseName, suffix);
+        return o;
     }
 
     private Map<String, String> pageHeaders(String forUrl) {
@@ -600,71 +788,83 @@ public final class MainActivity extends Activity {
 
     // --------------------------------------------------------- download flow
 
+    /** Entry point for a bare detected URL (download prompt from the page). */
     private void startDownloadFlow(final Detected d) {
+        startOption(makeOption(d));
+    }
+
+    private void startOption(final Option o) {
         if (Store.folderUri(this) == null) {
-            pendingAfterFolder = d;
+            pendingAfterFolder = o;
             Toast.makeText(this, "Choose where to save videos first", Toast.LENGTH_LONG).show();
             pickFolder();
             return;
         }
-        if (d.hls) {
-            Toast.makeText(this, "Checking stream qualities…", Toast.LENGTH_SHORT).show();
-            final Map<String, String> headers = pageHeaders(d.url);
-            bg.execute(new Runnable() {
-                @Override public void run() {
-                    List<Hls.Variant> variants = null;
-                    try {
-                        String text = Core.fetchText(d.url, headers);
-                        Hls.Playlist pl = Hls.parse(text, d.url);
-                        if (pl.isMaster && pl.variants.size() > 1) variants = pl.variants;
-                    } catch (Exception ignored) {
-                        // Fall through: engine will surface the real error.
-                    }
-                    final List<Hls.Variant> vs = variants;
-                    handler.post(new Runnable() {
-                        @Override public void run() {
-                            if (vs != null) showQualityPicker(d, vs);
-                            else showFilenameDialog(d.url, true);
-                        }
-                    });
-                }
-            });
+        if (o.hls && !o.master && o.loading) {
+            // Stream info not ready yet: fall back to asking for the quality.
+            askQualityThenDownload(o);
         } else {
-            showFilenameDialog(d.url, false);
+            showFilenameDialog(o);
         }
     }
 
-    private void showQualityPicker(final Detected d, List<Hls.Variant> variants) {
-        final List<Hls.Variant> sorted = new ArrayList<>(variants);
-        Collections.sort(sorted, new Comparator<Hls.Variant>() {
-            @Override public int compare(Hls.Variant a, Hls.Variant b) {
-                return Long.compare(b.bandwidth, a.bandwidth);
+    private void askQualityThenDownload(final Option o) {
+        Toast.makeText(this, "Checking stream qualities…", Toast.LENGTH_SHORT).show();
+        final Map<String, String> headers = pageHeaders(o.url);
+        bg.execute(new Runnable() {
+            @Override public void run() {
+                List<Probe.HlsInfo> infos = null;
+                try {
+                    infos = Probe.probeHls(o.url, headers);
+                } catch (Exception ignored) {
+                    // Fall through: engine will surface the real error.
+                }
+                final List<Probe.HlsInfo> res = infos;
+                handler.post(new Runnable() {
+                    @Override public void run() {
+                        if (res != null && res.size() > 1 && res.get(0).master) {
+                            showQualityPicker(o, res);
+                        } else {
+                            if (res != null && res.size() == 1) applyHls(o, res.get(0));
+                            showFilenameDialog(o);
+                        }
+                    }
+                });
             }
         });
-        String[] labels = new String[sorted.size()];
-        for (int i = 0; i < sorted.size(); i++) labels[i] = sorted.get(i).label();
+    }
+
+    private void showQualityPicker(final Option base, final List<Probe.HlsInfo> infos) {
+        final List<Option> picks = new ArrayList<>();
+        for (Probe.HlsInfo i : infos) picks.add(optionFromHls(base, i, base.fileName));
+        final OptionAdapter adapter = new OptionAdapter(picks);
         new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle("Choose quality")
-                .setItems(labels, new DialogInterface.OnClickListener() {
+                .setAdapter(adapter, new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface dialog, int which) {
-                        showFilenameDialog(sorted.get(which).url, true);
+                        showFilenameDialog(picks.get(which));
                     }
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
     }
 
-    private void showFilenameDialog(final String url, final boolean hls) {
+    private void showFilenameDialog(final Option o) {
         final EditText input = new EditText(this);
-        input.setText(Util.suggestedFileName(url, pageTitle, hls));
+        input.setText(o.fileName);
         input.setTextColor(Ui.TEXT);
         input.setSingleLine(true);
         input.setSelectAllOnFocus(true);
         int pad = Ui.dp(this, 20);
         LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
         wrap.setPadding(pad, Ui.dp(this, 8), pad, 0);
         wrap.addView(input, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        String info = o.info().replace("  ·  reading info…", "");
+        TextView infoView = Ui.text(this, info, 12, Ui.ACCENT);
+        infoView.setPadding(0, Ui.dp(this, 8), 0, 0);
+        wrap.addView(infoView);
 
         new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle("Download video")
@@ -672,20 +872,23 @@ public final class MainActivity extends Activity {
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Download", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface dialog, int which) {
-                        String ext = hls ? ".ts" : Util.extensionOf(url);
+                        String ext = o.hls ? ".ts" : Util.extensionOf(o.url);
                         if (ext.isEmpty()) ext = ".mp4";
-                        String name = Util.ensureExtension(
-                                input.getText().toString(), ext);
-                        enqueueDownload(url, name, hls);
+                        String name = Util.ensureExtension(input.getText().toString(), ext);
+                        enqueueDownload(o, name);
                     }
                 })
                 .show();
     }
 
-    private void enqueueDownload(String url, String fileName, boolean hls) {
-        Map<String, String> headers = pageHeaders(url);
-        DownloadManager.get(this).enqueue(url, fileName, hls,
+    private void enqueueDownload(Option o, String fileName) {
+        Map<String, String> headers = pageHeaders(o.url);
+        Task t = DownloadManager.get(this).enqueue(o.url, fileName, o.hls,
                 headers.get("Referer"), headers.get("User-Agent"), headers.get("Cookie"));
+        // Display-only info; saved with the task on its next persist.
+        t.resolution = o.audioOnly ? null : o.resolution;
+        t.durationSec = o.durationSec;
+        t.estBytes = o.bytes;
         requestNotificationPermission();
         Toast.makeText(this, "Downloading: " + fileName, Toast.LENGTH_SHORT).show();
     }
@@ -723,9 +926,9 @@ public final class MainActivity extends Activity {
             Store.setFolderUri(this, uri.toString());
             Toast.makeText(this, "Save folder set", Toast.LENGTH_SHORT).show();
             if (pendingAfterFolder != null) {
-                Detected d = pendingAfterFolder;
+                Option o = pendingAfterFolder;
                 pendingAfterFolder = null;
-                startDownloadFlow(d);
+                startOption(o);
             }
         } else if (requestCode == REQ_FOLDER) {
             pendingAfterFolder = null;
