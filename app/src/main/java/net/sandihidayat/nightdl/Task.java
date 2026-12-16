@@ -26,6 +26,11 @@ public final class Task {
     public String finalUri;          // SAF uri after completion
     public boolean downloadComplete; // temp file holds the full download, copy pending/done
 
+    // Info gathered when the video was detected (all optional)
+    public String resolution;        // e.g. "1280x720"
+    public double durationSec;       // 0 = unknown
+    public long estBytes = -1;       // expected total size (estimate for HLS), -1 = unknown
+
     // Direct-file state
     public long totalBytes = -1;
     public int chunkCount = 0;
@@ -64,6 +69,26 @@ public final class Task {
         return (int) Math.min(100, downloadedBytes() * 100 / totalBytes);
     }
 
+    /** Best known total size: real for direct files, estimate for HLS, -1 if unknown. */
+    public long expectedBytes() {
+        if (!hls && totalBytes > 0) return totalBytes;
+        return estBytes;
+    }
+
+    /** Seconds left at the current speed, or -1 when it can't be told. */
+    public long etaSeconds() {
+        if (!RUNNING.equals(status) || speedBps <= 0) return -1;
+        if (hls && totalSegments > 0 && doneSegments > 0 && downloadedBytes() > 0) {
+            long projected = downloadedBytes() * totalSegments / doneSegments;
+            long left = projected - downloadedBytes();
+            return left <= 0 ? 0 : left / speedBps;
+        }
+        long total = expectedBytes();
+        if (total <= 0) return -1;
+        long left = total - downloadedBytes();
+        return left <= 0 ? 0 : left / speedBps;
+    }
+
     public boolean isActive() {
         return RUNNING.equals(status) || QUEUED.equals(status);
     }
@@ -82,6 +107,9 @@ public final class Task {
         o.put("createdAt", createdAt);
         o.put("finalUri", finalUri == null ? JSONObject.NULL : finalUri);
         o.put("downloadComplete", downloadComplete);
+        o.put("resolution", resolution == null ? JSONObject.NULL : resolution);
+        o.put("durationSec", durationSec);
+        o.put("estBytes", estBytes);
         o.put("totalBytes", totalBytes);
         o.put("chunkCount", chunkCount);
         JSONArray chunks = new JSONArray();
@@ -110,6 +138,9 @@ public final class Task {
         t.createdAt = o.optLong("createdAt", 0);
         t.finalUri = o.isNull("finalUri") ? null : o.optString("finalUri", null);
         t.downloadComplete = o.optBoolean("downloadComplete", false);
+        t.resolution = o.isNull("resolution") ? null : o.optString("resolution", null);
+        t.durationSec = o.optDouble("durationSec", 0);
+        t.estBytes = o.optLong("estBytes", -1);
         t.totalBytes = o.optLong("totalBytes", -1);
         t.chunkCount = o.optInt("chunkCount", 0);
         JSONArray chunks = o.optJSONArray("chunkDone");

@@ -37,7 +37,10 @@ public final class Ui {
         b.setTextSize(13);
         b.setAllCaps(false);
         b.setBackground(rounded(SURFACE2, dp(a, 8)));
-        b.setPadding(dp(a, 10), dp(a, 6), dp(a, 10), dp(a, 6));
+        b.setPadding(dp(a, 8), dp(a, 6), dp(a, 8), dp(a, 6));
+        // Button's default min width (88dp) pushed toolbar buttons off narrow screens.
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
         b.setMinHeight(dp(a, 40));
         b.setMinimumHeight(dp(a, 40));
         return b;

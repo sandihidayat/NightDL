@@ -17,9 +17,20 @@ public final class Hls {
         public String resolution;   // e.g. "1280x720", may be null
         public String codecs;
 
+        /** True when CODECS lists audio but no video codec. */
+        public boolean audioOnly() {
+            if (resolution != null && !resolution.isEmpty()) return false;
+            if (codecs == null) return false;
+            String c = codecs.toLowerCase(Locale.US);
+            boolean video = c.contains("avc") || c.contains("hvc") || c.contains("hev")
+                    || c.contains("vp9") || c.contains("vp09") || c.contains("av01");
+            return !video && c.contains("mp4a");
+        }
+
         public String label() {
             StringBuilder sb = new StringBuilder();
             if (resolution != null && !resolution.isEmpty()) sb.append(resolution);
+            if (audioOnly()) sb.append("audio only");
             if (bandwidth > 0) {
                 if (sb.length() > 0) sb.append("  ·  ");
                 sb.append(String.format(Locale.US, "%.1f Mbps", bandwidth / 1000000.0));
@@ -41,6 +52,7 @@ public final class Hls {
         public long sequence;       // media sequence number of this segment
         public long byteRangeLength = -1;  // EXT-X-BYTERANGE, -1 = whole resource
         public long byteRangeOffset = -1;
+        public double duration;     // EXTINF seconds, 0 if unknown
     }
 
     public static final class Playlist {
@@ -52,6 +64,24 @@ public final class Hls {
         public long mapByteRangeOffset = -1;
         public boolean hasEndList;
         public long mediaSequence;
+
+        /** Sum of EXTINF durations in seconds (0 if none listed). */
+        public double durationSec() {
+            double sum = 0;
+            for (Segment sg : segments) sum += sg.duration;
+            return sum;
+        }
+
+        /** Total bytes if every segment has a byte range, else -1. */
+        public long exactBytes() {
+            if (segments.isEmpty()) return -1;
+            long sum = 0;
+            for (Segment sg : segments) {
+                if (sg.byteRangeLength <= 0) return -1;
+                sum += sg.byteRangeLength;
+            }
+            return sum;
+        }
 
         /** True when segments look like fragmented MP4 rather than MPEG-TS. */
         public boolean isFmp4() {
@@ -144,6 +174,7 @@ public final class Hls {
         long nextByteRangeLength = -1;
         long nextByteRangeOffset = -1;
         long lastByteRangeEnd = 0; // for implicit BYTERANGE offsets
+        double nextDuration = 0;
 
         for (String raw : lines) {
             String line = raw.trim();
@@ -192,10 +223,19 @@ public final class Hls {
                 long[] range = parseByteRange(line.substring("#EXT-X-BYTERANGE:".length()).trim());
                 nextByteRangeLength = range[0];
                 nextByteRangeOffset = range[1] >= 0 ? range[1] : lastByteRangeEnd;
+            } else if (line.startsWith("#EXTINF:")) {
+                String v = line.substring("#EXTINF:".length());
+                int comma = v.indexOf(',');
+                if (comma >= 0) v = v.substring(0, comma);
+                try {
+                    nextDuration = Double.parseDouble(v.trim());
+                } catch (NumberFormatException e) {
+                    nextDuration = 0;
+                }
             } else if (line.equals("#EXT-X-ENDLIST")) {
                 pl.hasEndList = true;
             } else if (line.startsWith("#")) {
-                // Other tags (EXTINF, TARGETDURATION, VERSION, ...) need no state.
+                // Other tags (TARGETDURATION, VERSION, ...) need no state.
             } else {
                 // A URI line.
                 if (pendingVariant != null) {
@@ -209,6 +249,8 @@ public final class Hls {
                     seg.sequence = pl.mediaSequence + pl.segments.size();
                     seg.byteRangeLength = nextByteRangeLength;
                     seg.byteRangeOffset = nextByteRangeOffset;
+                    seg.duration = nextDuration;
+                    nextDuration = 0;
                     if (nextByteRangeLength > 0 && nextByteRangeOffset >= 0) {
                         lastByteRangeEnd = nextByteRangeOffset + nextByteRangeLength;
                     }
