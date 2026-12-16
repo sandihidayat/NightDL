@@ -180,15 +180,43 @@ public final class DownloadsActivity extends Activity {
             if (t.live) sb.append(" (live snapshot)");
         }
         sb.append("  ·  ").append(Util.formatBytes(t.downloadedBytes()));
-        if (!t.hls && t.totalBytes > 0) {
-            sb.append(" / ").append(Util.formatBytes(t.totalBytes));
+        if (!Task.COMPLETED.equals(t.status)) {
+            if (!t.hls && t.totalBytes > 0) {
+                sb.append(" / ").append(Util.formatBytes(t.totalBytes));
+            } else if (t.hls && t.estBytes > 0) {
+                sb.append(" / ~").append(Util.formatBytes(t.estBytes));
+            }
         }
         if (Task.RUNNING.equals(t.status) && t.speedBps > 0) {
             sb.append("  ·  ").append(Util.formatSpeed(t.speedBps));
+            String eta = Fmt.formatDuration(t.etaSeconds());
+            if (!eta.isEmpty()) sb.append("  ·  ").append(eta).append(" left");
         }
         if (t.error != null && !t.error.isEmpty()
                 && (Task.FAILED.equals(t.status) || Task.PAUSED.equals(t.status))) {
             sb.append("\n").append(t.error);
+        }
+        return sb.toString();
+    }
+
+    /** Static facts about the video: type, resolution, duration, host. */
+    private String infoLine(Task t) {
+        StringBuilder sb = new StringBuilder();
+        String kind = t.hls ? "HLS" : Util.extensionOf(t.url).replace(".", "").toUpperCase(Locale.US);
+        if (!kind.isEmpty()) sb.append(kind);
+        if (t.resolution != null && !t.resolution.isEmpty()) {
+            if (sb.length() > 0) sb.append("  ·  ");
+            sb.append(t.resolution);
+        }
+        String dur = Fmt.formatDuration(t.durationSec);
+        if (!dur.isEmpty()) {
+            if (sb.length() > 0) sb.append("  ·  ");
+            sb.append(dur);
+        }
+        String host = Util.hostOf(t.url);
+        if (!host.isEmpty()) {
+            if (sb.length() > 0) sb.append("  ·  ");
+            sb.append(host);
         }
         return sb.toString();
     }
@@ -221,6 +249,13 @@ public final class DownloadsActivity extends Activity {
             TextView name = Ui.text(DownloadsActivity.this, t.fileName, 15, Ui.TEXT);
             name.setMaxLines(2);
             card.addView(name);
+
+            String info = infoLine(t);
+            if (!info.isEmpty()) {
+                TextView infoView = Ui.text(DownloadsActivity.this, info, 12, Ui.ACCENT);
+                infoView.setPadding(0, Ui.dp(DownloadsActivity.this, 3), 0, 0);
+                card.addView(infoView);
+            }
 
             TextView status = Ui.text(DownloadsActivity.this, statusLine(t), 12, Ui.MUTED);
             status.setPadding(0, Ui.dp(DownloadsActivity.this, 4), 0, Ui.dp(DownloadsActivity.this, 6));
