@@ -21,7 +21,7 @@ jobs:
         run: |
           mkdir -p /tmp/classes
           javac -encoding UTF-8 -d /tmp/classes \
-            app/src/main/java/net/sandihidayat/nightdl/{Util,Hls,Core}.java \
+            app/src/main/java/net/sandihidayat/nightdl/{Util,Hls,Core,Fmt,Probe}.java \
             tests/FakeTransport.java tests/TestMain.java
           java -cp /tmp/classes TestMain http://test.local
 
@@ -29,7 +29,12 @@ jobs:
       - name: Drop local Maven repo lines
         run: sed -i '/file:\/\/\/home\/hatch/d' settings.gradle.kts
 
+      # Name the SDK packages explicitly: the action's default includes the
+      # removed legacy `tools` package, which current cmdline-tools reject.
+      # compileSdk 34 + AGP 8.5.2's default build-tools 34.0.0.
       - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
 
       # No gradlew in the repo, so install Gradle 8.7 directly
       - uses: gradle/actions/setup-gradle@v4
