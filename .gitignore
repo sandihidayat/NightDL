@@ -1,0 +1,18 @@
+# Android/Gradle
+.gradle/
+build/
+*/build/
+local.properties
+*.apk
+*.aab
+*.apks
+
+# IDE
+.idea/
+*.iml
+.externalNativeBuild/
+.cxx/
+
+# OS/editor
+.DS_Store
+Thumbs.db

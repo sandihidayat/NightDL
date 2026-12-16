@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- crescent moon -->
+    <path
+        android:fillColor="#4FC3F7"
+        android:pathData="M64,22 a34,34 0 1,0 22,52 a27,27 0 1,1 -22,-52 z" />
+    <!-- download arrow -->
+    <path
+        android:fillColor="#E6E6E6"
+        android:pathData="M50,58 h8 v16 l7,-7 l6,6 l-17,17 l-17,-17 l6,-6 l7,7 z" />
+</vector>
