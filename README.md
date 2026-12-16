@@ -6,7 +6,7 @@ download the one you want. Night mode everywhere: the app UI is always dark and
 visited pages are forced dark. No built-in player — finished downloads open in
 whatever player you already use.
 
-- Package `net.sandihidayat.nightdl`, version 0.1.0 (versionCode 1)
+- Package `net.sandihidayat.nightdl`, version 0.2.0 (versionCode 2)
 - Pure Java, zero dependencies (no AndroidX/Kotlin), minSdk 26 / targetSdk 34
 - Debug APK is ~58 KB
 
@@ -110,7 +110,7 @@ no Android imports). It covers URL detection, filename sanitising, playlist
 parsing (master/variants, AES-128 explicit + sequence IV, `EXT-X-MAP`,
 byte-ranges), chunked + single-stream downloads, pause/resume, cookie/referer
 hotlink protection, and HLS merging (plain, AES-128, fMP4, byte-range, live
-snapshot) — 48 checks.
+snapshot) — 64 checks.
 
 Because this VM resets all JVM socket I/O (even localhost), the harness runs
 the shipped download code against `tests/FakeTransport.java`, an in-JVM fake

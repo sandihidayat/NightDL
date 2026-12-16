@@ -1,5 +1,7 @@
 import net.sandihidayat.nightdl.Core;
+import net.sandihidayat.nightdl.Fmt;
 import net.sandihidayat.nightdl.Hls;
+import net.sandihidayat.nightdl.Probe;
 import net.sandihidayat.nightdl.Util;
 
 import java.io.File;
@@ -214,6 +216,30 @@ public final class TestMain {
         Core.HlsState hs6 = new Core.HlsState();
         Core.downloadHls(base + "/hls/live/index.m3u8", null, h6, hs6, NEVER_STOP, null);
         check("hls live snapshot", hs6.live && fileEquals(h6, plainExpected));
+
+        // ------------------------------------------- stream info (probe)
+        java.util.List<Probe.HlsInfo> infos = Probe.probeHls(base + "/hls/master.m3u8", null);
+        checkEq("probe master count", infos.size(), 2);
+        checkEq("probe best first", infos.get(0).url, base + "/hls/high/index.m3u8");
+        check("probe duration high", Math.abs(infos.get(0).durationSec - 10.0) < 0.01);
+        check("probe duration low", Math.abs(infos.get(1).durationSec - 6.0) < 0.01);
+        checkEq("probe segments", infos.get(0).segments, 2);
+        check("probe master flag", infos.get(0).master && !infos.get(0).live);
+        check("probe est size", infos.get(0).bytes > 0 && infos.get(0).estimated);
+        java.util.List<Probe.HlsInfo> bri = Probe.probeHls(base + "/hls/br/index.m3u8", null);
+        check("probe byte-range exact", bri.size() == 1 && bri.get(0).bytes == 3500
+                && !bri.get(0).estimated && !bri.get(0).master);
+        java.util.List<Probe.HlsInfo> li = Probe.probeHls(base + "/hls/live/index.m3u8", null);
+        check("probe live", li.get(0).live);
+        checkEq("duration fmt h", Fmt.formatDuration(9064), "2h31m04s");
+        checkEq("duration fmt m", Fmt.formatDuration(125), "2m05s");
+        checkEq("duration fmt s", Fmt.formatDuration(45), "45s");
+        checkEq("duration fmt none", Fmt.formatDuration(0), "");
+        checkEq("height of", Fmt.heightOf("1280x720"), 720);
+        checkEq("suffix", Fmt.withSuffix("a b.ts", "720p"), "a b 720p.ts");
+        Hls.Variant au = new Hls.Variant();
+        au.codecs = "mp4a.40.2";
+        check("audio only", au.audioOnly());
 
         System.out.println("\n" + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
