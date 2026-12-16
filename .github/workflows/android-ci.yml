@@ -1,0 +1,49 @@
+name: Android CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # 1. The repo's own JVM harness (pure-Java core, no Android needed)
+      - name: JVM tests
+        run: |
+          mkdir -p /tmp/classes
+          javac -encoding UTF-8 -d /tmp/classes \
+            app/src/main/java/net/sandihidayat/nightdl/{Util,Hls,Core}.java \
+            tests/FakeTransport.java tests/TestMain.java
+          java -cp /tmp/classes TestMain http://test.local
+
+      # 2. settings.gradle.kts points at a local path that only exists on the author's VM
+      - name: Drop local Maven repo lines
+        run: sed -i '/file:\/\/\/home\/hatch/d' settings.gradle.kts
+
+      - uses: android-actions/setup-android@v3
+
+      # No gradlew in the repo, so install Gradle 8.7 directly
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+
+      # 3. Lint + debug APK
+      - name: Lint and build
+        run: gradle lintDebug assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nightdl-outputs
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            app/build/reports/
