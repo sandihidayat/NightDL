@@ -1,5 +1,6 @@
 package net.sandihidayat.nightdl;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
@@ -124,6 +125,8 @@ public final class DownloadsActivity extends Activity {
         startActivityForResult(i, REQ_FOLDER);
     }
 
+    // flags is masked to READ|WRITE below; lint can't prove that through the variable
+    @SuppressLint("WrongConstant")
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
